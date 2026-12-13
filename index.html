@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lot Okuma ve Kontrol</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; background: #f4f5f7; color: #1d2430; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p.alt { margin: 0 0 14px; color: #5b6575; font-size: 14px; }
+  section { background: #fff; border: 1px solid #dde1e8; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  label { font-size: 13px; color: #5b6575; display: block; margin-bottom: 4px; }
+  input, select, button { font: inherit; font-size: 14px; }
+  input[type=text], input[type=password], select { width: 100%; padding: 7px; border: 1px solid #c3c9d3; border-radius: 5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  button { padding: 8px 16px; border: 1px solid #1f5fbf; background: #1f5fbf; color: #fff; border-radius: 5px; cursor: pointer; }
+  button.ikincil { background: #fff; color: #1f5fbf; }
+  button:disabled { opacity: .5; cursor: default; }
+  .dugmeler { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+  canvas { max-width: 100%; height: auto; border: 1px solid #dde1e8; border-radius: 4px; display: block; }
+  #foto { cursor: crosshair; touch-action: none; }
+  .yan { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  #karar { font-size: 40px; font-weight: bold; text-align: center; padding: 10px; border-radius: 6px; background: #eceef2; }
+  #karar.ok { background: #dcf3df; color: #13702a; }
+  #karar.nok { background: #fbe0de; color: #b3221a; }
+  #neden { text-align: center; margin: 8px 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid #dde1e8; padding: 6px; text-align: left; vertical-align: middle; }
+  th { background: #f0f2f6; }
+  td input { min-width: 120px; }
+  .kaydir { overflow-x: auto; }
+  .gizli { display: none; }
+  #durum { font-size: 13px; color: #5b6575; }
+  code { background: #f0f2f6; padding: 1px 4px; border-radius: 3px; }
+  textarea { width: 100%; height: 140px; margin-top: 8px; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Lot Okuma ve Kontrol</h1>
+  <p class="alt">Ambalaj fotoğrafını yükle, lot kodunun etrafına dikdörtgen çiz. Kod Tesseract.js ile okunur, Gemini ile ikinci kez okunur, biçimi denetlenir ve OK / NOK kararı verilir.</p>
+
+  <section>
+    <h2>1. Ayarlar</h2>
+    <div class="grid">
+      <div>
+        <label for="hazir">Ürünün lot biçimi</label>
+        <select id="hazir">
+          <option value="|L###">L310 gibi (L + 3 rakam)</option>
+          <option value="|L##-#">L25-6 gibi</option>
+          <option value="PN|###">P.N 288 gibi (3 rakam)</option>
+          <option value="PN|#####">PN 26465 gibi (5 rakam)</option>
+          <option value="PN|##/##/###/@@@">P.N 33/14/001/MYM gibi</option>
+          <option value="P|######">P 221026 gibi (6 rakam)</option>
+          <option value="P|###### #">P 264431 1 gibi (6 + 1 rakam)</option>
+          <option value="ozel">Kendim yazacağım</option>
+        </select>
+      </div>
+      <div>
+        <label for="onek">Kodun önündeki ek (lota dahil değil)</label>
+        <input type="text" id="onek" value="">
+      </div>
+      <div>
+        <label for="bicim">Lot biçimi (# rakam, @ harf)</label>
+        <input type="text" id="bicim" value="L###">
+      </div>
+      <div>
+        <label for="anahtar">Gemini API anahtarı (kaydedilmez)</label>
+        <input type="password" id="anahtar" autocomplete="off" placeholder="Anahtarı buraya yapıştır">
+      </div>
+      <div>
+        <label for="model">Gemini modeli</label>
+        <select id="model">
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Fotoğraf</h2>
+    <input type="file" id="dosya" accept="image/*">
+    <p class="alt" style="margin-top:8px">Fare (telefonda parmak) ile <b>yalnız lot kodunun</b> etrafına dikdörtgen çiz. Tarih ve saat dışarıda kalsın. Yazı yan duruyorsa da olur.</p>
+    <canvas id="foto" class="gizli"></canvas>
+    <div class="dugmeler">
+      <button id="analiz" disabled>Analiz et</button>
+      <button id="temizleSecim" class="ikincil" disabled>Seçimi kaldır</button>
+      <span id="durum"></span>
+    </div>
+  </section>
+
+  <section id="sonucBolum" class="gizli">
+    <h2>3. Sonuç</h2>
+    <div id="karar">...</div>
+    <div id="neden"></div>
+    <div class="kaydir">
+      <table>
+        <thead><tr><th>Okuyan</th><th>Okunan lot</th><th>Güven</th><th>Biçim</th></tr></thead>
+        <tbody>
+          <tr><td>Tesseract.js</td><td id="tMetin"></td><td id="tGuven"></td><td id="tBicim"></td></tr>
+          <tr><td>Gemini</td><td id="gMetin"></td><td id="gGuven"></td><td id="gBicim"></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p id="fark"></p>
+    <details><summary style="cursor:pointer;font-size:14px">Tesseract denemelerinin hepsi</summary>
+      <div class="kaydir"><table><thead><tr><th>Ön işleme</th><th>Döndürme</th><th>Ham okuma</th><th>Biçime uyan kod</th></tr></thead><tbody id="denemeler"></tbody></table></div>
+    </details>
+  </section>
+
+  <section id="islemBolum" class="gizli">
+    <h2>4. Ön işleme adımları</h2>
+    <div class="yan">
+      <div><label>Kırpma + gri tonlama + eğiklik düzeltme</label><canvas id="gri"></canvas></div>
+      <div><label id="ikiliEtiket">Okumaya verilen görüntü</label><canvas id="ikili"></canvas></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Test tablosu</h2>
+    <p class="alt">Her analizden sonra satır eklenir. "Gerçekte yazan" kutusuna paketteki lot kodunu aynen yaz; beklenen karar ve doğruluk kendiliğinden hesaplanır.</p>
+    <div class="kaydir">
+      <table>
+        <thead><tr><th>No</th><th>Fotoğraf</th><th>Gerçekte yazan</th><th>Beklenen</th><th>Tesseract</th><th>Gemini</th><th>Sistem</th><th>Doğru mu?</th><th></th></tr></thead>
+        <tbody id="tablo"></tbody>
+      </table>
+    </div>
+    <p id="ozet"></p>
+    <div class="dugmeler">
+      <button id="kopyala" class="ikincil">Tabloyu kopyala</button>
+      <button id="sil" class="ikincil">Tabloyu sıfırla</button>
+      <span id="kopyaDurum" style="font-size:13px"></span>
+    </div>
+    <textarea id="kopyaAlan" class="gizli" readonly></textarea>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ---------- Fotoğraf yükleme ve alan seçimi ---------- */
+let resim = null, dosyaAdi = "", secim = null, baslangic = null, calisiyor = false;
+
+$("dosya").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    resim = img; dosyaAdi = f.name; secim = null;
+    const c = $("foto"), oran = Math.min(1, 900 / img.naturalWidth);
+    c.width = Math.round(img.naturalWidth * oran);
+    c.height = Math.round(img.naturalHeight * oran);
+    c.classList.remove("gizli");
+    fotoCiz();
+    $("analiz").disabled = false;
+    $("temizleSecim").disabled = true;
+    $("sonucBolum").classList.add("gizli");
+    $("islemBolum").classList.add("gizli");
+    $("durum").textContent = "";
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => { $("durum").textContent = "Fotoğraf açılamadı. JPG veya PNG olarak kaydedip tekrar dene."; };
+  img.src = url;
+});
+
+function fotoCiz() {
+  const c = $("foto"), x = c.getContext("2d");
+  x.drawImage(resim, 0, 0, c.width, c.height);
+  if (secim) {
+    x.strokeStyle = "#ff2d55"; x.lineWidth = 3;
+    x.strokeRect(secim.x, secim.y, secim.w, secim.h);
+  }
+}
+function konum(e) {
+  const c = $("foto"), r = c.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(c.width, (e.clientX - r.left) * c.width / r.width)),
+    y: Math.max(0, Math.min(c.height, (e.clientY - r.top) * c.height / r.height))
+  };
+}
+$("foto").addEventListener("pointerdown", e => { baslangic = konum(e); $("foto").setPointerCapture(e.pointerId); });
+$("foto").addEventListener("pointermove", e => {
+  if (!baslangic) return;
+  const p = konum(e);
+  secim = { x: Math.min(p.x, baslangic.x), y: Math.min(p.y, baslangic.y), w: Math.abs(p.x - baslangic.x), h: Math.abs(p.y - baslangic.y) };
+  fotoCiz();
+});
+$("foto").addEventListener("pointerup", () => {
+  baslangic = null;
+  if (secim && (secim.w < 20 || secim.h < 10)) secim = null;
+  $("temizleSecim").disabled = !secim;
+  fotoCiz();
+});
+$("temizleSecim").addEventListener("click", () => { secim = null; $("temizleSecim").disabled = true; fotoCiz(); });
+
+/* ---------- Görüntü işleme ---------- */
+function alanCanvas(bolge, enFazla) {
+  // bolge: orijinal fotoğraf koordinatlarında {x,y,w,h}
+  const oran = Math.min(1, enFazla / Math.max(bolge.w, bolge.h));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bolge.w * oran));
+  c.height = Math.max(1, Math.round(bolge.h * oran));
+  c.getContext("2d").drawImage(resim, bolge.x, bolge.y, bolge.w, bolge.h, 0, 0, c.width, c.height);
+  return c;
+}
+function secilenBolge() {
+  if (!secim) return { x: 0, y: 0, w: resim.naturalWidth, h: resim.naturalHeight };
+  const k = resim.naturalWidth / $("foto").width;
+  return { x: secim.x * k, y: secim.y * k, w: secim.w * k, h: secim.h * k };
+}
+function griYap(c) {
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const g = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+  return { g, w: c.width, h: c.height };
+}
+function medyan3(im) {
+  const { g, w, h } = im, o = new Uint8Array(g), n = new Array(9);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    let k = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) n[k++] = g[(y + j) * w + x + i];
+    n.sort((a, b) => a - b);
+    o[y * w + x] = n[4];
+  }
+  return { g: o, w, h };
+}
+function otsuEsik(g) {
+  const hist = new Array(256).fill(0);
+  for (const v of g) hist[v]++;
+  let toplam = 0;
+  for (let i = 0; i < 256; i++) toplam += i * hist[i];
+  let wB = 0, sB = 0, enIyi = 0, esik = 127;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue;
+    const wF = g.length - wB; if (!wF) break;
+    sB += t * hist[t];
+    const fark = sB / wB - (toplam - sB) / wF;
+    const s = wB * wF * fark * fark;
+    if (s > enIyi) { enIyi = s; esik = t; }
+  }
+  return esik;
+}
+function secilenBolge(pay) {
+  const k = resim.naturalWidth / $("foto").width, p = (pay || 0) * Math.min(secim.w, secim.h);
+  const x = Math.max(0, (secim.x - p) * k), y = Math.max(0, (secim.y - p) * k);
+  return { x, y, w: Math.min(resim.naturalWidth - x, (secim.w + 2 * p) * k), h: Math.min(resim.naturalHeight - y, (secim.h + 2 * p) * k) };
+}
+function griYap(c) {
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+  const g = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+  return { g, w: c.width, h: c.height };
+}
+function griCanvas(im) {
+  const c = document.createElement("canvas"); c.width = im.w; c.height = im.h;
+  const x = c.getContext("2d"), d = x.createImageData(im.w, im.h);
+  for (let i = 0; i < im.g.length; i++) {
+    d.data[4 * i] = d.data[4 * i + 1] = d.data[4 * i + 2] = im.g[i]; d.data[4 * i + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  return c;
+}
+function otsuEsik(g) {
+  const hist = new Array(256).fill(0);
+  for (const v of g) hist[v]++;
+  let toplam = 0;
+  for (let i = 0; i < 256; i++) toplam += i * hist[i];
+  let wB = 0, sB = 0, enIyi = 0, esik = 127;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue;
+    const wF = g.length - wB; if (!wF) break;
+    sB += t * hist[t];
+    const fark = sB / wB - (toplam - sB) / wF;
+    const s = wB * wF * fark * fark;
+    if (s > enIyi) { enIyi = s; esik = t; }
+  }
+  return esik;
+}
+function otsuUygula(im) {
+  const t = otsuEsik(im.g);
+  return { g: im.g.map(v => v <= t ? 0 : 255), w: im.w, h: im.h, esik: t };
+}
+// Kayan pencerede en büyük (veya en küçük) değer, önce satırda sonra sütunda
+function pencereUc(g, w, h, r, buyuk) {
+  const ara = new Uint8Array(w * h), o = new Uint8Array(w * h);
+  const gecis = (kaynak, hedef, boy, adet, adim, satirAdim) => {
+    const kuyruk = new Int32Array(boy);
+    for (let n = 0; n < adet; n++) {
+      const bas = n * satirAdim;
+      let ilk = 0, son = 0, sira = 0;
+      for (let i = 0; i < boy; i++) {
+        for (; sira < boy && sira <= i + r; sira++) {
+          const v = kaynak[bas + sira * adim];
+          while (son > ilk && (buyuk ? kaynak[bas + kuyruk[son - 1] * adim] <= v : kaynak[bas + kuyruk[son - 1] * adim] >= v)) son--;
+          kuyruk[son++] = sira;
+        }
+        while (kuyruk[ilk] < i - r) ilk++;
+        hedef[bas + i * adim] = kaynak[bas + kuyruk[ilk] * adim];
+      }
+    }
+  };
+  gecis(g, ara, w, h, 1, w);
+  gecis(ara, o, h, w, w, 1);
+  return o;
+}
+// Yumuşatma (Gauss filtresi): noktalı baskıdaki noktaları birbirine bağlar
+function gauss(im, sigma) {
+  const { g, w, h } = im, r = Math.max(1, Math.ceil(2.5 * sigma)), c = [];
+  for (let i = -r; i <= r; i++) c.push(Math.exp(-i * i / (2 * sigma * sigma)));
+  const top = c.reduce((a, b) => a + b, 0), ara = new Float32Array(w * h), o = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += c[i + r] * g[y * w + Math.max(0, Math.min(w - 1, x + i))];
+    ara[y * w + x] = s / top;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += c[i + r] * ara[Math.max(0, Math.min(h - 1, y + i)) * w + x];
+    o[y * w + x] = Math.round(s / top);
+  }
+  return { g: o, w, h };
+}
+// Gölge düzeltme: morfolojik kapama ile zeminin parlaklığı bulunur, görüntü ona bölünür
+function golgeDuzelt(im, r) {
+  const { g, w, h } = im;
+  const zemin = pencereUc(pencereUc(g, w, h, r, true), w, h, r, false);
+  const o = new Uint8Array(w * h);
+  for (let i = 0; i < o.length; i++) o[i] = Math.min(255, Math.round(255 * g[i] / Math.max(1, zemin[i])));
+  return { g: o, w, h };
+}
+// Eğiklik açısı: satır izdüşümünün en keskin olduğu açı (-15 ile +15 derece)
+function egiklik(ik) {
+  const noktalar = [];
+  for (let p = 0; p < ik.b.length; p++) if (ik.b[p]) noktalar.push(p);
+  if (noktalar.length < 50) return 0;
+  const adim = Math.ceil(noktalar.length / 6000);
+  let enIyi = -1, aci = 0;
+  for (let a = -15; a <= 15; a++) {
+    const t = Math.tan(a * Math.PI / 180), satir = new Map();
+    for (let i = 0; i < noktalar.length; i += adim) {
+      const p = noktalar[i], x = p % ik.w, y = (p / ik.w) | 0, r = Math.round((y - x * t) / 2);
+      satir.set(r, (satir.get(r) || 0) + 1);
+    }
+    let s = 0;
+    for (const v of satir.values()) s += v * v;
+    if (s > enIyi) { enIyi = s; aci = a; }
+  }
+  return aci;
+}
+function ikiliCanvas(ik) {
+  const c = document.createElement("canvas"); c.width = ik.w; c.height = ik.h;
+  const x = c.getContext("2d"), d = x.createImageData(ik.w, ik.h);
+  for (let i = 0; i < ik.b.length; i++) {
+    const v = ik.b[i] ? 0 : 255;
+    d.data[4 * i] = d.data[4 * i + 1] = d.data[4 * i + 2] = v; d.data[4 * i + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  return c;
+}
+function ceyrekDondur(c, n) {
+  const o = document.createElement("canvas");
+  o.width = n % 2 ? c.height : c.width; o.height = n % 2 ? c.width : c.height;
+  const x = o.getContext("2d");
+  x.translate(o.width / 2, o.height / 2); x.rotate(n * Math.PI / 2); x.drawImage(c, -c.width / 2, -c.height / 2);
+  return o;
+}
+// Eğik yazıyı düzelt: açı, gölge düzeltilmiş ve eşiklenmiş görüntüden bulunur
+function duzelt(c) {
+  const im = griYap(c);
+  const ik = otsuUygula(golgeDuzelt(im, Math.max(7, Math.round(im.h / 6))));
+  const aci = egiklik({ b: ik.g.map(v => v ? 0 : 1), w: ik.w, h: ik.h });
+  // Döndürünce köşeler kesilmesin diye tuval eğime göre büyütülür
+  const t = Math.abs(Math.sin(aci * Math.PI / 180));
+  const o = document.createElement("canvas");
+  o.width = c.width + Math.ceil(t * c.height); o.height = c.height + Math.ceil(t * c.width);
+  const x = o.getContext("2d"), orta = [...im.g].sort((a, b) => a - b)[Math.floor(im.g.length * 0.75)];
+  x.fillStyle = "rgb(" + orta + "," + orta + "," + orta + ")"; x.fillRect(0, 0, o.width, o.height);
+  x.imageSmoothingQuality = "high";
+  x.translate(o.width / 2, o.height / 2); x.rotate(-aci * Math.PI / 180);
+  x.drawImage(griCanvas(im), -c.width / 2, -c.height / 2);
+  return satirKirp(o, aci);
+}
+// Satır kırpma: seçime üst/alt satırdan parça girdiyse, yatay izdüşümde en çok mürekkep olan satır alınır
+function satirKirp(c, aci) {
+  const im = griYap(c);
+  const ik = otsuUygula(golgeDuzelt(gauss(im, Math.max(1, im.h / 90)), Math.max(7, Math.round(im.h / 6))));
+  const dolu = [];
+  for (let y = 0; y < im.h; y++) {
+    let n = 0;
+    for (let x = 0; x < im.w; x++) if (!ik.g[y * im.w + x]) n++;
+    dolu.push(n > 0.04 * im.w);
+  }
+  const bantlar = [];
+  for (let y = 0, bas = -1, toplam = 0; y <= im.h; y++) {
+    if (y < im.h && dolu[y]) {
+      if (bas < 0) { bas = y; toplam = 0; }
+      for (let x = 0; x < im.w; x++) if (!ik.g[y * im.w + x]) toplam++;
+    } else if (bas >= 0) { bantlar.push({ bas, son: y, toplam }); bas = -1; }
+  }
+  const b = bantlar.sort((a, b) => b.toplam - a.toplam)[0];
+  if (!b || b.son - b.bas < 0.25 * im.h) return { c, aci };
+  const pay = Math.round(0.15 * (b.son - b.bas)), y0 = Math.max(0, b.bas - pay), y1 = Math.min(im.h, b.son + pay);
+  const o = document.createElement("canvas"); o.width = c.width; o.height = y1 - y0;
+  o.getContext("2d").drawImage(c, 0, -y0);
+  return { c: o, aci };
+}
+function olcekle(c, boy) {
+  const o = document.createElement("canvas");
+  o.width = Math.max(1, Math.round(c.width * boy / c.height)); o.height = boy;
+  const x = o.getContext("2d"); x.imageSmoothingQuality = "high";
+  x.drawImage(c, 0, 0, o.width, o.height);
+  return o;
+}
+// Yazının çevresine zemin renginde boşluk ekle (Tesseract kenara yapışık yazıyı zor okuyor)
+function kenarEkle(im) {
+  const pay = 20, deger = [...im.g].sort((a, b) => a - b)[Math.floor(im.g.length * 0.85)];
+  const w = im.w + 2 * pay, h = im.h + 2 * pay, g = new Uint8Array(w * h).fill(deger);
+  for (let y = 0; y < im.h; y++) for (let x = 0; x < im.w; x++) g[(y + pay) * w + x + pay] = im.g[y * im.w + x];
+  return { g, w, h };
+}
+// Aynı kırpmadan 5 farklı görüntü hazırlanır; hangisinin iyi okunacağı baskıya göre değişiyor
+const YONTEMLER = [
+  ["Gri", (im) => im],
+  ["Yumuşatma", (im, boy) => gauss(im, boy / 80)],
+  ["Otsu eşikleme", (im, boy) => otsuUygula(gauss(im, boy / 80))],
+  ["Kalınlaştırma + Otsu", (im, boy) => {
+    const r = Math.floor(boy / 50);
+    return otsuUygula(gauss({ g: pencereUc(im.g, im.w, im.h, r, false), w: im.w, h: im.h }, boy / 80));
+  }],
+  ["Gölge düzeltme + Otsu", (im, boy) => otsuUygula(golgeDuzelt(gauss(im, boy / 80), Math.round(boy / 6)))]
+];
+
+/* ---------- Biçim kontrolü ---------- */
+const kacis = ch => ch.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+const sade = t => (t || "").toUpperCase().replace(/[–—_]/g, "-").replace(/\s/g, "");
+const temiz = b => sade(b);
+// Metinden lot kodunu ayıklar. Önek (P, PN) lota dahil değildir.
+// Rakam yerine okunan O, I, L, Z, S, B ve harf yerine okunan 0, 2, 5, 8 düzeltilir.
+function ayikla(metin, onek, bicim, onekSart) {
+  const s = (metin || "").toUpperCase().replace(/[–—_]/g, "-");
+  const desen = temiz(bicim), o = temiz(onek).replace(/[^A-Z]/g, "");
+  if (!desen) return "";
+  const govde = [...desen].map(ch => ch === "#" ? "[0-9OILZSB]" : ch === "@" ? "[A-Z0258]" : kacis(ch)).join("\\s*");
+  // Noktalı baskıda P/F ve N/H çok karışıyor; önek lota dahil olmadığı için ikisi de kabul edilir
+  const onekDesen = [...o].map(ch => ch === "P" ? "[PF]" : ch === "N" ? "[NH]" : ch).join("[\\s.]*");
+  const bas = o ? "(?<![A-Z])(?:" + onekDesen + "[\\s.:]*)" + (onekSart ? "" : "?") : "(?<![A-Z0-9])";
+  const m = s.match(new RegExp(bas + "(" + govde + ")(?![A-Z0-9])"));
+  if (!m) return "";
+  const rakama = { O: "0", I: "1", L: "1", Z: "2", S: "5", B: "8" }, harfe = { 0: "O", 2: "Z", 5: "S", 8: "B" };
+  const bul = m[1].replace(/\s/g, ""), ciz = desen.replace(/\s/g, "");
+  return [...bul].map((ch, i) => ciz[i] === "#" ? (rakama[ch] || ch) : ciz[i] === "@" ? (harfe[ch] || ch) : ch).join("");
+}
+function fark(a, b) {
+  const d = [...Array(a.length + 1)].map((_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+
+/* ---------- Tesseract ---------- */
+const EN_AZ_OY = 5;
+let isci = null;
+async function tesseractHazirla() {
+  if (isci) return isci;
+  if (typeof Tesseract === "undefined") throw new Error("Tesseract.js yüklenemedi (internet bağlantısını kontrol et).");
+  const w = await Tesseract.createWorker("eng");
+  await w.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-.:", tessedit_pageseg_mode: "7" });
+  isci = w;
+  return w;
+}
+// Karakter güvenlerinin ortalaması (izinli karakter listesiyle genel güven çoğu zaman 0 geliyor)
+function guvenHesapla(data) {
+  const k = (data.blocks || []).flatMap(b => b.paragraphs).flatMap(p => p.lines).flatMap(l => l.words).flatMap(x => x.symbols);
+  return Math.round(k.length ? k.reduce((t, x) => t + x.confidence, 0) / k.length : data.confidence);
+}
+async function tesseractOku(onek, bicim) {
+  const w = await tesseractHazirla();
+  const kirp = alanCanvas(secilenBolge(), 1400);
+  // Seçim dikine ise yazı yan yazılmıştır: 90 ve 270 derece denenir, değilse 0 ve 180
+  const yonler = kirp.height > 1.2 * kirp.width ? [1, 3] : [0, 2];
+  const okumalar = [];
+  for (const n of yonler) {
+    const d = duzelt(ceyrekDondur(kirp, n));
+    for (const boy of [80, 130]) {
+      const im = griYap(olcekle(d.c, boy));
+      for (const [ad, isle] of YONTEMLER) {
+        const son = griCanvas(kenarEkle(isle(im, boy)));
+        const { data } = await w.recognize(son, {}, { text: true, blocks: true });
+        const ham = data.text.trim().replace(/\n/g, " ");
+        okumalar.push({ ham, kod: ayikla(ham, onek, bicim, true), guven: guvenHesapla(data), son, gri: d.c, ad: ad + " (yükseklik " + boy + " px)", aci: n * 90, egik: d.aci });
+        $("durum").textContent = "Tesseract okuyor... " + okumalar.length + " / " + yonler.length * 10;
+      }
+    }
+  }
+  // Biçime uyan okumalar arasında en çok tekrar eden kod seçilir (oylama)
+  const uyan = okumalar.filter(o => o.kod);
+  if (!uyan.length) {
+    const s = okumalar.slice().sort((a, b) => b.guven - a.guven)[0];
+    return { ...s, uygun: false, oy: 0, toplam: okumalar.length, hepsi: okumalar };
+  }
+  const oy = k => uyan.filter(o => o.kod === k).length;
+  uyan.sort((a, b) => (oy(b.kod) - oy(a.kod)) || (b.guven - a.guven));
+  // Kazanan kod en az EN_AZ_OY denemede çıkmalı ve ikinci sıradaki koddan fazla oy almalı
+  const n = oy(uyan[0].kod), ikinci = Math.max(0, ...uyan.filter(o => o.kod !== uyan[0].kod).map(o => oy(o.kod)));
+  return { ...uyan[0], uygun: n >= EN_AZ_OY && n > ikinci, oy: n, toplam: okumalar.length, hepsi: okumalar };
+}
+
+/* ---------- Gemini ---------- */
+const ISTEM = 'Bu fotoğraf bir ürün ambalajındaki basılı kodun yakın çekimidir. ' +
+  'Lot (parti) numarasını bul ve karakteri karakterine yaz. Tarihi ve saati yazma. ' +
+  'Hiçbir şeyi düzeltme, tahmin etme veya tamamlama; eksik ya da hatalı görünse bile aynen yaz. ' +
+  'Yalnızca şu JSON ile cevap ver: {"text": "okunan kod", "confidence": 0 ile 1 arası sayı}. Okuyamıyorsan text boş olsun.';
+async function geminiOku(onek, bicim) {
+  const anahtar = $("anahtar").value.trim();
+  if (!anahtar) return { hata: "API anahtarı girilmedi" };
+  const veri = alanCanvas(secilenBolge(0.6), 1600).toDataURL("image/jpeg", 0.92).split(",")[1];
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + $("model").value + ":generateContent";
+  const govde = JSON.stringify({
+    contents: [{ parts: [{ text: ISTEM }, { inline_data: { mime_type: "image/jpeg", data: veri } }] }],
+    generationConfig: { responseMimeType: "application/json" }
+  });
+  try {
+    let y;
+    for (let i = 0; i < 2; i++) {
+      y = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": anahtar }, body: govde });
+      if (y.status !== 429 && y.status !== 503) break;
+      if (i === 0) await new Promise(r => setTimeout(r, 5000));
+    }
+    const j = await y.json();
+    if (!y.ok) return { hata: "Hata " + y.status + ": " + (j.error && j.error.message || "bilinmiyor") };
+    const yazi = j.candidates[0].content.parts.filter(p => !p.thought).map(p => p.text || "").join("");
+    const o = JSON.parse(yazi.replace(/```json|```/g, "").trim());
+    const ham = String(o.text || ""), kod = ayikla(ham, onek, bicim, false);
+    return { kod: kod || sade(ham), uygun: !!kod, guven: Math.round(Number(o.confidence || 0) * 100) };
+  } catch (e) {
+    return { hata: "İstek başarısız: " + e.message };
+  }
+}
+
+/* ---------- Karar ---------- */
+function kararVer(t, g) {
+  if (t.kod && !t.uygun && g.hata) return { ok: false, neden: "Okumalar güvenilir değil (" + t.kod + " yalnız " + t.oy + " denemede çıktı), elle kontrol gerekli" };
+  if (g.hata) return t.uygun
+    ? { ok: true, neden: "Biçim doğru (yalnız Tesseract, ikinci görüş yok)" }
+    : { ok: false, neden: "Biçime uyan kod okunamadı (ikinci görüş yok)" };
+  if (g.uygun && t.kod === g.kod) return { ok: true, neden: "İki okuma aynı ve biçim doğru" };
+  if (!t.uygun && !g.uygun) return { ok: false, neden: "İki okuma da biçime uymuyor" };
+  return { ok: false, neden: "İki okuma uyuşmuyor, elle kontrol gerekli" };
+}
+
+$("analiz").addEventListener("click", async () => {
+  if (calisiyor || !resim) return;
+  const onek = $("onek").value.trim(), bicim = $("bicim").value.trim();
+  if (!bicim) { $("durum").textContent = "Lot biçimini yaz."; return; }
+  if (!secim) { $("durum").textContent = "Önce lot kodunun etrafına bir dikdörtgen çiz."; return; }
+  calisiyor = true; $("analiz").disabled = true; $("dosya").disabled = true;
+  $("durum").textContent = "Okunuyor... (ilk seferde biraz uzun sürebilir)";
+  try {
+    const [t, g] = await Promise.all([tesseractOku(onek, bicim), geminiOku(onek, bicim)]);
+    const k = kararVer(t, g);
+    for (const [hedef, kaynak] of [["gri", t.gri], ["ikili", t.son]]) {
+      const c = $(hedef); c.width = kaynak.width; c.height = kaynak.height; c.getContext("2d").drawImage(kaynak, 0, 0);
+    }
+    $("ikiliEtiket").textContent = t.ad + ", döndürme: " + t.aci + "°, eğiklik: " + t.egik + "°";
+    $("karar").textContent = k.ok ? "OK" : "NOK";
+    $("karar").className = k.ok ? "ok" : "nok";
+    $("neden").textContent = k.neden;
+    $("tMetin").textContent = (t.kod || "(biçime uyan kod yok)") + "  [ham: " + (t.ham || "boş") + "]";
+    $("tGuven").textContent = "%" + t.guven + " (" + t.oy + "/" + t.toplam + " denemede aynı)";
+    $("tBicim").textContent = t.uygun ? "Uygun" : "Uygun değil";
+    $("gMetin").textContent = g.hata ? g.hata : (g.kod || "(okunamadı)");
+    $("gGuven").textContent = g.hata ? "-" : "%" + g.guven;
+    $("gBicim").textContent = g.hata ? "-" : (g.uygun ? "Uygun" : "Uygun değil");
+    $("fark").textContent = g.hata || !t.kod ? "" : "İki okuma arasındaki fark: " + fark(t.kod, g.kod) + " karakter";
+    const tb = $("denemeler"); tb.textContent = "";
+    for (const o of t.hepsi) {
+      const tr = tb.insertRow();
+      for (const v of [o.ad, o.aci + "°", o.ham || "(boş)", o.kod || "-"]) tr.insertCell().textContent = v;
+    }
+    $("sonucBolum").classList.remove("gizli");
+    $("islemBolum").classList.remove("gizli");
+    satirEkle({ foto: dosyaAdi, onek, bicim, t: t.kod, g: g.hata ? null : g.kod, ok: k.ok });
+    $("durum").textContent = "Bitti.";
+  } catch (e) {
+    $("durum").textContent = "Hata: " + (e.message || e);
+  }
+  calisiyor = false; $("analiz").disabled = false; $("dosya").disabled = false;
+});
+
+$("hazir").addEventListener("change", () => {
+  if ($("hazir").value === "ozel") { $("bicim").focus(); return; }
+  const [o, b] = $("hazir").value.split("|");
+  $("onek").value = o; $("bicim").value = b;
+});
+for (const id of ["onek", "bicim"]) $(id).addEventListener("input", () => { $("hazir").value = "ozel"; });
+
+/* ---------- Test tablosu ---------- */
+let satirlar = [];
+try { satirlar = JSON.parse(localStorage.getItem("lotTest3") || "[]"); } catch (e) {}
+function sakla() { try { localStorage.setItem("lotTest3", JSON.stringify(satirlar)); } catch (e) {} }
+function satirEkle(s) {
+  const i = satirlar.findIndex(r => r.foto === s.foto);
+  if (i >= 0) satirlar[i] = { ...s, gercek: satirlar[i].gercek };
+  else satirlar.push({ ...s, gercek: "" });
+  sakla(); tabloCiz();
+}
+const norm = (metin, r) => ayikla(metin, r.onek, r.bicim, false) || sade(metin);
+function degerlendir(r) {
+  if (!sade(r.gercek)) return { beklenen: "-", dogru: null };
+  const beklenenOk = !!ayikla(r.gercek, r.onek, r.bicim, false);
+  return { beklenen: beklenenOk ? "OK" : "NOK", dogru: beklenenOk ? (r.ok && r.t === norm(r.gercek, r)) : !r.ok };
+}
+const isaret = (okunan, r) => okunan == null ? "-" : (okunan || "(yok)") + (sade(r.gercek) ? (okunan === norm(r.gercek, r) ? " ✓" : " ✗") : "");
+function hucreleriYaz(tr, r) {
+  const d = degerlendir(r), h = tr.children;
+  h[3].textContent = d.beklenen;
+  h[4].textContent = isaret(r.t, r);
+  h[5].textContent = isaret(r.g, r);
+  h[6].textContent = r.ok ? "OK" : "NOK";
+  h[7].textContent = d.dogru == null ? "-" : d.dogru ? "Evet" : "Hayır";
+}
+function ozetYaz() {
+  const dolu = satirlar.filter(r => sade(r.gercek));
+  if (!dolu.length) { $("ozet").textContent = ""; return; }
+  const yuzde = n => n + " / " + dolu.length + " = %" + Math.round(100 * n / dolu.length);
+  $("ozet").textContent = "Sistem doğruluğu: " + yuzde(dolu.filter(r => degerlendir(r).dogru).length) +
+    " | Tesseract doğru okuma: " + yuzde(dolu.filter(r => r.t === norm(r.gercek, r)).length) +
+    (dolu.some(r => r.g != null) ? " | Gemini doğru okuma: " + yuzde(dolu.filter(r => r.g === norm(r.gercek, r)).length) : "");
+}
+function tabloCiz() {
+  const tb = $("tablo"); tb.textContent = "";
+  satirlar.forEach((r, i) => {
+    const tr = tb.insertRow();
+    for (let k = 0; k < 9; k++) tr.insertCell();
+    tr.children[0].textContent = i + 1;
+    tr.children[1].textContent = r.foto;
+    const g = document.createElement("input"); g.type = "text"; g.value = r.gercek;
+    g.addEventListener("input", () => { r.gercek = g.value; sakla(); hucreleriYaz(tr, r); ozetYaz(); });
+    tr.children[2].appendChild(g);
+    const b = document.createElement("button"); b.className = "ikincil"; b.textContent = "Sil";
+    b.addEventListener("click", () => { satirlar.splice(i, 1); sakla(); tabloCiz(); });
+    tr.children[8].appendChild(b);
+    hucreleriYaz(tr, r);
+  });
+  ozetYaz();
+}
+$("sil").addEventListener("click", () => {
+  if ($("sil").dataset.onay) { satirlar = []; sakla(); tabloCiz(); delete $("sil").dataset.onay; $("sil").textContent = "Tabloyu sıfırla"; return; }
+  $("sil").dataset.onay = "1"; $("sil").textContent = "Emin misin? Tekrar bas";
+  setTimeout(() => { delete $("sil").dataset.onay; $("sil").textContent = "Tabloyu sıfırla"; }, 3000);
+});
+$("kopyala").addEventListener("click", async () => {
+  const metin = ["No\tFotoğraf\tGerçekte yazan\tBeklenen\tTesseract\tGemini\tSistem\tDoğru mu"]
+    .concat(satirlar.map((r, i) => { const d = degerlendir(r); return [i + 1, r.foto, r.gercek, d.beklenen, r.t || "(yok)", r.g == null ? "-" : r.g, r.ok ? "OK" : "NOK", d.dogru == null ? "-" : d.dogru ? "Evet" : "Hayır"].join("\t"); }))
+    .concat($("ozet").textContent).join("\n");
+  try { await navigator.clipboard.writeText(metin); $("kopyaDurum").textContent = "Kopyalandı."; }
+  catch (e) { const a = $("kopyaAlan"); a.value = metin; a.classList.remove("gizli"); a.select(); $("kopyaDurum").textContent = "Aşağıdaki metni kopyala."; }
+});
+tabloCiz();
+</script>
+</body>
+</html>
